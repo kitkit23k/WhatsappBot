@@ -1,12 +1,5 @@
-<<<<<<< HEAD
 node_modules/
 .env
 .env.*
 npm-debug.log*
 /TEST.js
-=======
-node_modules/
-.env
-.env.*
-npm-debug.log*
->>>>>>> 44d641085cf5e4bfa310e8efc8c831a08fa822df
