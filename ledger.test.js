@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createStatsPipeline, formatStatsMessage, HELP_TEXT } from './ledger.js';
+
+test('stats pipeline matches the requested group and date range and groups expenses by user', () => {
+  const start = new Date('2026-11-01T00:00:00.000Z');
+  const end = new Date('2026-12-01T00:00:00.000Z');
+  const pipeline = createStatsPipeline('group@g.us', { start, end });
+
+  assert.deepEqual(pipeline[0], {
+    $match: {
+      groupId: 'group@g.us',
+      createdAt: { $gte: start, $lt: end },
+    },
+  });
+  assert.deepEqual(pipeline[1].$facet.spenders[1], { $sort: { createdAt: -1 } });
+  assert.deepEqual(pipeline[1].$facet.spenders[2].$group._id, '$user');
+  assert.deepEqual(pipeline[1].$facet.spenders[2].$group.total, { $sum: '$amount' });
+});
+
+test('stats message includes totals and each spender name', () => {
+  const message = formatStatsMessage('2026-11', {
+    totals: [
+      { _id: 'income', total: 500 },
+      { _id: 'expense', total: 125 },
+    ],
+    spenders: [
+      { _id: 'user@lid', name: 'Alice', total: 100 },
+      { _id: 'other@lid', total: 25 },
+    ],
+  });
+
+  assert.match(message, /收入：500/);
+  assert.match(message, /支出：125/);
+  assert.match(message, /結餘：375/);
+  assert.match(message, /Alice：100/);
+  assert.match(message, /other@lid：25/);
+});
+
+test('help message lists all supported commands', () => {
+  for (const command of ['.help', '用 <金額> <備註>', '入 <金額> <備註>', '統計', '刪除']) {
+    assert.ok(HELP_TEXT.includes(command));
+  }
+});

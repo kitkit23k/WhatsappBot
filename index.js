@@ -3,6 +3,7 @@ import makeWASocket, { DisconnectReason } from '@whiskeysockets/baileys';
 import { MongoClient } from 'mongodb';
 import pino from 'pino';
 import { useMongoAuthState } from './mongoAuth.js';
+import { createStatsPipeline, formatStatsMessage, HELP_TEXT } from './ledger.js';
 
 const logger = pino({ level: 'warn' });
 const mongoUri = process.env.MONGO_URI;
@@ -64,13 +65,14 @@ function extractText(content) {
   return message?.conversation ?? message?.extendedTextMessage?.text;
 }
 
-function formatAmount(amount) {
-  return new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 20 }).format(amount);
-}
-
 async function handleText(sock, message, text) {
   const groupId = message.key.remoteJid;
   const user = message.key.participant;
+
+  if (text === '.help') {
+    await reply(sock, groupId, message, HELP_TEXT);
+    return;
+  }
 
   if (/^(用|入)(?:\s|$)/.test(text)) {
     const match = text.match(/^(用|入)\s+(\S+)\s+(.+)$/);
@@ -85,14 +87,19 @@ async function handleText(sock, message, text) {
       return;
     }
 
-    await txCollection.insertOne({
+    const transaction = {
       groupId,
       user,
       type: match[1] === '用' ? 'expense' : 'income',
       amount,
       note: match[3].trim(),
       createdAt: new Date(),
-    });
+    };
+    if (typeof message.pushName === 'string' && message.pushName.trim()) {
+      transaction.userName = message.pushName.trim();
+    }
+
+    await txCollection.insertOne(transaction);
     await reply(sock, groupId, message, '已記錄 ✅');
     return;
   }
@@ -111,32 +118,14 @@ async function handleText(sock, message, text) {
       return;
     }
 
-    const totals = await txCollection
-      .aggregate([
-        {
-          $match: {
-            groupId,
-            createdAt: { $gte: period.start, $lt: period.end },
-          },
-        },
-        { $group: { _id: '$type', total: { $sum: '$amount' } } },
-      ])
+    const [stats] = await txCollection
+      .aggregate(createStatsPipeline(groupId, period))
       .toArray();
-    const totalByType = Object.fromEntries(
-      totals.map(({ _id, total }) => [_id, total]),
-    );
-    const income = totalByType.income ?? 0;
-    const expense = totalByType.expense ?? 0;
     const label =
       monthText ??
       `${period.start.getFullYear()}-${String(period.start.getMonth() + 1).padStart(2, '0')}`;
 
-    await reply(
-      sock,
-      groupId,
-      message,
-      `${label} 統計\n收入：${formatAmount(income)}\n支出：${formatAmount(expense)}\n結餘：${formatAmount(income - expense)}`,
-    );
+    await reply(sock, groupId, message, formatStatsMessage(label, stats ?? {}));
     return;
   }
 
