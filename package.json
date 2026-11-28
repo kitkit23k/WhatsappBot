@@ -1,0 +1,17 @@
+{
+  "name": "whatsapp-group-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "mongodb": "^7.9.1",
+    "pino": "^10.4.0"
+  }
+}
