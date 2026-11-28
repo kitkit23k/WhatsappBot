@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 {
   "name": "whatsapp-group-ledger",
   "version": "1.0.0",
@@ -15,3 +16,22 @@
     "pino": "^10.4.0"
   }
 }
+=======
+{
+  "name": "whatsapp-group-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "mongodb": "^7.9.1",
+    "pino": "^10.4.0"
+  }
+}
+>>>>>>> 44d641085cf5e4bfa310e8efc8c831a08fa822df
