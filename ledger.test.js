@@ -10,6 +10,7 @@ import {
   HELP_TEXT,
   normalizeNote,
   parseDate,
+  parseTransactionText,
   timestampOnDate,
 } from './ledger.js';
 
@@ -79,6 +80,27 @@ test('meal note aliases normalize to full meal names while other notes stay unch
 
   assert.equal(normalizeNote(' 早餐 '), '早餐');
   assert.equal(normalizeNote('早餐咖啡'), '早餐咖啡');
+});
+
+test('transaction commands accept compact and spaced formats', () => {
+  assert.deepEqual(parseTransactionText('用100早'), {
+    type: 'expense',
+    amount: 100,
+    note: '早餐',
+  });
+  assert.deepEqual(parseTransactionText('用 100 早'), {
+    type: 'expense',
+    amount: 100,
+    note: '早餐',
+  });
+  assert.deepEqual(parseTransactionText('入200薪水'), {
+    type: 'income',
+    amount: 200,
+    note: '薪水',
+  });
+  assert.equal(parseTransactionText('用100'), null);
+  assert.equal(parseTransactionText('用0早'), null);
+  assert.equal(parseTransactionText('用abc早'), null);
 });
 
 test('pending confirmations are isolated by group and user and can be removed', () => {

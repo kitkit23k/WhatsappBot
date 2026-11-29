@@ -1,9 +1,9 @@
 export const HELP_TEXT = [
   '記帳 Bot 指令',
   '.help：查看指令說明',
-  '用 <金額> <備註>：記錄支出，例如「用 100 早」',
+  '用 <金額> <備註>：記錄支出，例如「用 100 早」或「用100早」',
   '餐別可用早/早餐、午/午餐、晚/夜/晚餐，會統一記錄為完整名稱',
-  '入 <金額> <備註>：記錄放入，例如「入 100 退款」',
+  '入 <金額> <備註>：記錄放入，例如「入 100 退款」或「入100退款」',
   '記錄支出或放入後：回覆 1 確定記錄，或 2 重新輸入修改',
   '統計：查看本月放入、支出、結餘及各用戶支出',
   '統計 YYYY-MM：查看指定月份，例如「統計 2026-11」',
@@ -64,6 +64,31 @@ const MEAL_NOTE_ALIASES = new Map([
 export function normalizeNote(note) {
   const trimmedNote = note.trim();
   return MEAL_NOTE_ALIASES.get(trimmedNote) ?? trimmedNote;
+}
+
+export function parseTransactionText(text) {
+  const commandMatch = text.match(/^(用|入)(.*)$/);
+  if (!commandMatch) {
+    return null;
+  }
+
+  const remainder = commandMatch[2].trimStart();
+  const amountMatch = remainder.match(/^(?:\d+(?:\.\d+)?|\.\d+)/);
+  if (!amountMatch) {
+    return null;
+  }
+
+  const amount = Number(amountMatch[0]);
+  const note = normalizeNote(remainder.slice(amountMatch[0].length));
+  if (!Number.isFinite(amount) || amount <= 0 || !note) {
+    return null;
+  }
+
+  return {
+    type: commandMatch[1] === '用' ? 'expense' : 'income',
+    amount,
+    note,
+  };
 }
 
 export function parseDate(dateText) {

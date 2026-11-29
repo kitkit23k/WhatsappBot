@@ -11,8 +11,8 @@ import {
   formatStatsMessage,
   getDateRangePeriod,
   HELP_TEXT,
-  normalizeNote,
   parseDate,
+  parseTransactionText,
   timestampOnDate,
 } from './ledger.js';
 
@@ -78,23 +78,15 @@ function extractText(content) {
 }
 
 function parseTransactionCommand(text, groupId, user, pushName) {
-  const match = text.match(/^(用|入)\s+(\S+)\s+(.+)$/);
-  if (!match || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(match[2])) {
-    return null;
-  }
-
-  const amount = Number(match[2]);
-  const note = normalizeNote(match[3]);
-  if (!Number.isFinite(amount) || amount <= 0 || !note) {
+  const parsed = parseTransactionText(text);
+  if (!parsed) {
     return null;
   }
 
   const transaction = {
     groupId,
     user,
-    type: match[1] === '用' ? 'expense' : 'income',
-    amount,
-    note,
+    ...parsed,
   };
   if (typeof pushName === 'string' && pushName.trim()) {
     transaction.userName = pushName.trim();
@@ -469,7 +461,7 @@ async function handleText(sock, message, text) {
     return;
   }
 
-  if (/^(用|入)(?:\s|$)/.test(text)) {
+  if (/^(用|入)/.test(text)) {
     const transaction = parseTransactionCommand(text, groupId, user, message.pushName);
     if (!transaction) {
       await reply(sock, groupId, message, '格式：用 50 午餐');
