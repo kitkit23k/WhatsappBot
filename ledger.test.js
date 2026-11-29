@@ -51,18 +51,18 @@ test('stats message includes totals and each spender name', () => {
 
 test('help message lists all supported commands', () => {
   for (const command of [
-    '.help',
-    '用 <金額> <備註>',
-    '入 <金額> <備註>',
-    '統計',
-    '統計 YYYY-MM-DD',
-    'YYYYMMDD',
-    '刪除',
-    '回覆 1 確定記錄',
-    '2 重新輸入修改',
+    '1. 用 <金額> <備註>',
+    '餐別可用早/早餐、午/午餐、晚/夜/晚餐。',
+    '2. 入 <金額> <備註>',
+    '3. 統計：查看本月',
+    '4. 日期統計：直接輸入 YYYY-MM-DD 或 YYYYMMDD',
+    '5. 刪除：確認後',
+    '確認需在 5 分鐘內完成',
+    '金額必須大於 0。',
   ]) {
     assert.ok(HELP_TEXT.includes(command));
   }
+  assert.equal(HELP_TEXT.includes('統計 YYYY-MM-DD'), false);
 });
 
 test('meal note aliases normalize to full meal names while other notes stay unchanged', () => {

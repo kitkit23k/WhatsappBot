@@ -47,20 +47,6 @@ function reply(sock, jid, message, text) {
   return sock.sendMessage(jid, { text }, { quoted: message });
 }
 
-function parseMonth(monthText) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthText)) {
-    return null;
-  }
-
-  const [year, month] = monthText.split('-').map(Number);
-  const start = new Date(0);
-  start.setFullYear(year, month - 1, 1);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setMonth(end.getMonth() + 1);
-  return { start, end };
-}
-
 function currentMonth() {
   const now = new Date();
   return {
@@ -461,6 +447,27 @@ async function handleText(sock, message, text) {
     return;
   }
 
+  const date = parseDate(text);
+  if (date) {
+    const dateText = formatDate(date);
+    pendingActions.set(groupId, user, {
+      kind: 'daily-menu',
+      date,
+      dateText,
+    });
+    await reply(
+      sock,
+      groupId,
+      message,
+      `日期 ${dateText}：\n1 查看\n2 修改\n3 增加\n4 退出`,
+    );
+    return;
+  }
+  if (/^\d{8}$|^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    await reply(sock, groupId, message, '日期無效，請輸入 YYYY-MM-DD 或 YYYYMMDD。');
+    return;
+  }
+
   if (/^(用|入)/.test(text)) {
     const transaction = parseTransactionCommand(text, groupId, user, message.pushName);
     if (!transaction) {
@@ -472,57 +479,24 @@ async function handleText(sock, message, text) {
     return;
   }
 
-  if (/^統計(?:\s|$)/.test(text)) {
-    const match = text.match(/^統計(?:\s+(\S+))?\s*$/);
-    if (!match) {
-      await reply(
-        sock,
-        groupId,
-        message,
-        '格式：統計、統計 YYYY-MM 或 統計 YYYY-MM-DD',
-      );
-      return;
-    }
-
-    const inputText = match[1];
-    if (inputText) {
-      const date = parseDate(inputText);
-      if (date) {
-        const dateText = formatDate(date);
-        pendingActions.set(groupId, user, {
-          kind: 'daily-menu',
-          date,
-          dateText,
-        });
-        await reply(
-          sock,
-          groupId,
-          message,
-          `日期 ${dateText}：\n1 查看\n2 修改\n3 增加\n4 退出`,
-        );
-        return;
-      }
-    }
-
-    const period = dateText ? parseMonth(dateText) : currentMonth();
-    if (!period) {
-      await reply(
-        sock,
-        groupId,
-        message,
-        '格式：統計、統計 YYYY-MM 或統計 YYYY-MM-DD（日期需有效）',
-      );
-      return;
-    }
-
+  if (text === '統計') {
+    const period = currentMonth();
     const [stats] = await txCollection
       .aggregate(createStatsPipeline(groupId, period))
       .toArray();
-    const label =
-      dateText ??
-      `${period.start.getFullYear()}-${String(period.start.getMonth() + 1).padStart(2, '0')}`;
+    const label = `${period.start.getFullYear()}-${String(period.start.getMonth() + 1).padStart(2, '0')}`;
 
     await reply(sock, groupId, message, formatStatsMessage(label, stats ?? {}));
+    return;
+  }
+
+  if (/^統計(?:\s|$)/.test(text)) {
+    await reply(
+      sock,
+      groupId,
+      message,
+      '本月請輸入「統計」；指定日期請直接輸入 YYYY-MM-DD 或 YYYYMMDD。',
+    );
     return;
   }
 
