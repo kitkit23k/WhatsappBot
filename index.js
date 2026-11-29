@@ -3,7 +3,12 @@ import makeWASocket, { DisconnectReason } from '@whiskeysockets/baileys';
 import { MongoClient } from 'mongodb';
 import pino from 'pino';
 import { useMongoAuthState } from './mongoAuth.js';
-import { createStatsPipeline, formatStatsMessage, HELP_TEXT } from './ledger.js';
+import {
+  createStatsPipeline,
+  formatStatsMessage,
+  HELP_TEXT,
+  normalizeNote,
+} from './ledger.js';
 
 const logger = pino({ level: 'warn' });
 const mongoUri = process.env.MONGO_URI;
@@ -92,7 +97,7 @@ async function handleText(sock, message, text) {
       user,
       type: match[1] === '用' ? 'expense' : 'income',
       amount,
-      note: match[3].trim(),
+      note: normalizeNote(match[3]),
       createdAt: new Date(),
     };
     if (typeof message.pushName === 'string' && message.pushName.trim()) {

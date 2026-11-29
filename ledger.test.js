@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createStatsPipeline, formatStatsMessage, HELP_TEXT } from './ledger.js';
+import {
+  createStatsPipeline,
+  formatStatsMessage,
+  HELP_TEXT,
+  normalizeNote,
+} from './ledger.js';
 
 test('stats pipeline matches the requested group and date range and groups expenses by user', () => {
   const start = new Date('2026-11-01T00:00:00.000Z');
@@ -41,4 +46,21 @@ test('help message lists all supported commands', () => {
   for (const command of ['.help', '用 <金額> <備註>', '入 <金額> <備註>', '統計', '刪除']) {
     assert.ok(HELP_TEXT.includes(command));
   }
+});
+
+test('meal note aliases normalize to full meal names while other notes stay unchanged', () => {
+  for (const [input, expected] of [
+    ['早', '早餐'],
+    ['早餐', '早餐'],
+    ['午', '午餐'],
+    ['午餐', '午餐'],
+    ['晚', '晚餐'],
+    ['晚餐', '晚餐'],
+    ['夜', '晚餐'],
+  ]) {
+    assert.equal(normalizeNote(input), expected);
+  }
+
+  assert.equal(normalizeNote(' 早餐 '), '早餐');
+  assert.equal(normalizeNote('早餐咖啡'), '早餐咖啡');
 });

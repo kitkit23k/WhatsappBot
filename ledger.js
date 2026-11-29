@@ -1,13 +1,29 @@
 export const HELP_TEXT = [
   '記帳 Bot 指令',
   '.help：查看指令說明',
-  '用 <金額> <備註>：記錄支出，例如「用 50 午餐」',
+  '用 <金額> <備註>：記錄支出，例如「用 100 早」',
+  '餐別可用早/早餐、午/午餐、晚/夜/晚餐，會統一記錄為完整名稱',
   '入 <金額> <備註>：記錄收入，例如「入 100 退款」',
   '統計：查看本月收入、支出、結餘及各用戶支出',
   '統計 YYYY-MM：查看指定月份，例如「統計 2026-11」',
   '刪除：刪除自己在本群組最後一筆紀錄',
   '金額必須大於 0。',
 ].join('\n');
+
+const MEAL_NOTE_ALIASES = new Map([
+  ['早', '早餐'],
+  ['早餐', '早餐'],
+  ['午', '午餐'],
+  ['午餐', '午餐'],
+  ['晚', '晚餐'],
+  ['晚餐', '晚餐'],
+  ['夜', '晚餐'],
+]);
+
+export function normalizeNote(note) {
+  const trimmedNote = note.trim();
+  return MEAL_NOTE_ALIASES.get(trimmedNote) ?? trimmedNote;
+}
 
 export function createStatsPipeline(groupId, period) {
   return [
