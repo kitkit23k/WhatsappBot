@@ -570,6 +570,7 @@ async function startSocket() {
 
   sock.ev.on('creds.update', saveCreds);
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    console.log(`[WhatsApp] messages.upsert type=${type} count=${messages.length}`);
     if (type !== 'notify') {
       return;
     }
@@ -579,13 +580,19 @@ async function startSocket() {
         const groupId = message.key.remoteJid;
         const user = message.key.participant;
         const text = extractText(message.message);
+        const isGroup = typeof groupId === 'string' && groupId.endsWith('@g.us');
+        const hasParticipant = typeof user === 'string';
+        const isText = typeof text === 'string';
+
+        console.log(
+          `[WhatsApp] message received isGroup=${isGroup} fromMe=${Boolean(message.key.fromMe)} participant=${hasParticipant} text=${isText}`,
+        );
 
         if (
           message.key.fromMe ||
-          typeof groupId !== 'string' ||
-          !groupId.endsWith('@g.us') ||
-          typeof user !== 'string' ||
-          typeof text !== 'string'
+          !isGroup ||
+          !hasParticipant ||
+          !isText
         ) {
           continue;
         }
