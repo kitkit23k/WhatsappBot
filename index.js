@@ -332,7 +332,7 @@ async function handlePendingAction(sock, message, text, action) {
           sock,
           groupId,
           message,
-          '請輸入結束日期（包含當天），格式：YYYY-MM-DD 或 YYYYMMDD',
+          '請輸入另一個日期（包含當天；系統會自動排序日期），格式：YYYY-MM-DD 或 YYYYMMDD',
         );
       } else {
         pendingActions.set(groupId, user, {
@@ -367,10 +367,6 @@ async function handlePendingAction(sock, message, text, action) {
         message,
         '日期格式無效，請輸入有效日期：YYYY-MM-DD 或 YYYYMMDD',
       );
-      return;
-    }
-    if (endDate < action.startDate) {
-      await reply(sock, groupId, message, '結束日期不能早於起始日期，請重新輸入。');
       return;
     }
     pendingActions.remove(groupId, user);

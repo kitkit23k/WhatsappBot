@@ -122,6 +122,18 @@ test('date range includes both selected local calendar dates', () => {
   assert.equal(end.getDate(), 2);
   assert.equal(end.getMonth(), 11);
   assert.equal(end.getHours(), 0);
+
+  const reverseRange = getDateRangePeriod(endDate, startDate);
+  assert.equal(reverseRange.start.getDate(), 29);
+  assert.equal(reverseRange.start.getMonth(), 10);
+  assert.equal(reverseRange.end.getDate(), 2);
+  assert.equal(reverseRange.end.getMonth(), 11);
+
+  const nov27 = parseDate('2026-11-27');
+  const nov29 = parseDate('2026-11-29');
+  const sameMonthReverseRange = getDateRangePeriod(nov29, nov27);
+  assert.equal(sameMonthReverseRange.start.getDate(), 27);
+  assert.equal(sameMonthReverseRange.end.getDate(), 30);
 });
 
 test('detailed stats list each transaction under its date with user names', () => {

@@ -8,7 +8,7 @@ export const HELP_TEXT = [
   '統計：查看本月放入、支出、結餘及各用戶支出',
   '統計 YYYY-MM：查看指定月份，例如「統計 2026-11」',
   '統計 YYYY-MM-DD 或 YYYYMMDD：開啟日期選單：1 查看、2 修改、3 增加、4 退出',
-  '操作後選 1 使用原日期，或選 2 輸入日期；查看時會顯示兩日期間（含首尾）的明細。',
+  '操作後選 1 使用原日期，或選 2 輸入日期；查看時會自動排序並顯示兩日期間（含首尾）的明細。',
   '修改只列出自己的紀錄；增加可選支出或放入。',
   '刪除：確認後刪除自己在本群組最後一筆紀錄（1 確定，2 取消）',
   '確認需在 5 分鐘內完成；逾時或 Bot 重啟後請重新輸入指令。',
@@ -107,9 +107,11 @@ export function getDayPeriod(date) {
 }
 
 export function getDateRangePeriod(startDate, endDate) {
+  const [firstDate, lastDate] =
+    startDate <= endDate ? [startDate, endDate] : [endDate, startDate];
   return {
-    start: getDayPeriod(startDate).start,
-    end: getDayPeriod(endDate).end,
+    start: getDayPeriod(firstDate).start,
+    end: getDayPeriod(lastDate).end,
   };
 }
 
