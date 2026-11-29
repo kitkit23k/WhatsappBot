@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   createStatsPipeline,
   createPendingActionStore,
+  formatDetailedStatsMessage,
+  formatDate,
   formatStatsMessage,
-  getDayPeriod,
+  getDateRangePeriod,
   HELP_TEXT,
   normalizeNote,
   parseDate,
@@ -53,6 +55,7 @@ test('help message lists all supported commands', () => {
     '入 <金額> <備註>',
     '統計',
     '統計 YYYY-MM-DD',
+    'YYYYMMDD',
     '刪除',
     '回覆 1 確定記錄',
     '2 重新輸入修改',
@@ -104,18 +107,56 @@ test('date parsing accepts valid calendar dates and rejects invalid ones', () =>
   assert.equal(parseDate('2024-02-29')?.getDate(), 29);
   assert.equal(parseDate('2026-13-01'), null);
   assert.equal(parseDate('2026-1-01'), null);
+  assert.equal(formatDate(parseDate('20261129')), '2026-11-29');
 });
 
-test('day period covers exactly the selected local calendar day', () => {
-  const date = parseDate('2026-11-29');
-  const { start, end } = getDayPeriod(date);
+test('date range includes both selected local calendar dates', () => {
+  const startDate = parseDate('2026-11-29');
+  const endDate = parseDate('20261201');
+  const { start, end } = getDateRangePeriod(startDate, endDate);
 
   assert.equal(start.getFullYear(), 2026);
   assert.equal(start.getMonth(), 10);
   assert.equal(start.getDate(), 29);
   assert.equal(start.getHours(), 0);
-  assert.equal(end.getDate(), 30);
+  assert.equal(end.getDate(), 2);
+  assert.equal(end.getMonth(), 11);
   assert.equal(end.getHours(), 0);
+});
+
+test('detailed stats list each transaction under its date with user names', () => {
+  const message = formatDetailedStatsMessage(
+    '2026-11-29 至 2026-11-30',
+    { totals: [], spenders: [] },
+    [
+      {
+        createdAt: parseDate('2026-11-29'),
+        type: 'expense',
+        amount: 100,
+        note: '早餐',
+        user: 'user@lid',
+        userName: 'XXX',
+      },
+      {
+        createdAt: parseDate('2026-11-29'),
+        type: 'income',
+        amount: 200,
+        note: '',
+        user: 'user@lid',
+        userName: 'XXX',
+      },
+      {
+        createdAt: parseDate('2026-11-30'),
+        type: 'expense',
+        amount: 50,
+        note: '午餐',
+        user: 'user@lid',
+        userName: 'XXX',
+      },
+    ],
+  );
+
+  assert.match(message, /11-29\n用 100 早餐 用戶是XXX\n入 200 用戶是XXX\n11-30\n用 50 午餐 用戶是XXX/);
 });
 
 test('timestamp for a selected date keeps the supplied local time', () => {

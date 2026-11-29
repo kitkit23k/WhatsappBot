@@ -6,8 +6,10 @@ import { useMongoAuthState } from './mongoAuth.js';
 import {
   createStatsPipeline,
   createPendingActionStore,
+  formatDate,
+  formatDetailedStatsMessage,
   formatStatsMessage,
-  getDayPeriod,
+  getDateRangePeriod,
   HELP_TEXT,
   normalizeNote,
   parseDate,
@@ -130,17 +132,41 @@ async function askRecordConfirmation(
   );
 }
 
-async function runDailyAction(sock, message, action, date) {
+async function runDailyAction(sock, message, action, date, endDate = date) {
   const groupId = message.key.remoteJid;
   const user = message.key.participant;
-  const period = getDayPeriod(date);
-  const label = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const period = getDateRangePeriod(date, endDate);
+  const startLabel = formatDate(date);
+  const endLabel = formatDate(endDate);
+  const label =
+    startLabel === endLabel ? startLabel : `${startLabel} 至 ${endLabel}`;
 
   if (action === 'view') {
     const [stats] = await txCollection
       .aggregate(createStatsPipeline(groupId, period))
       .toArray();
-    await reply(sock, groupId, message, formatStatsMessage(label, stats ?? {}));
+    const transactions = await txCollection
+      .find(
+        { groupId, createdAt: { $gte: period.start, $lt: period.end } },
+        {
+          projection: {
+            createdAt: 1,
+            type: 1,
+            amount: 1,
+            note: 1,
+            user: 1,
+            userName: 1,
+          },
+        },
+      )
+      .sort({ createdAt: 1, _id: 1 })
+      .toArray();
+    await reply(
+      sock,
+      groupId,
+      message,
+      formatDetailedStatsMessage(label, stats ?? {}, transactions),
+    );
     return;
   }
 
@@ -281,6 +307,7 @@ async function handlePendingAction(sock, message, text, action) {
       kind: 'daily-date-scope',
       operation,
       initialDate: action.date,
+      dateText: action.dateText,
     });
     await reply(
       sock,
@@ -296,11 +323,24 @@ async function handlePendingAction(sock, message, text, action) {
       pendingActions.remove(groupId, user);
       await runDailyAction(sock, message, action.operation, action.initialDate);
     } else if (text === '2') {
-      pendingActions.set(groupId, user, {
-        kind: 'enter-daily-date',
-        operation: action.operation,
-      });
-      await reply(sock, groupId, message, '請輸入日期，格式：YYYY-MM-DD');
+      if (action.operation === 'view') {
+        pendingActions.set(groupId, user, {
+          kind: 'enter-date-range-end',
+          startDate: action.initialDate,
+        });
+        await reply(
+          sock,
+          groupId,
+          message,
+          '請輸入結束日期（包含當天），格式：YYYY-MM-DD 或 YYYYMMDD',
+        );
+      } else {
+        pendingActions.set(groupId, user, {
+          kind: 'enter-daily-date',
+          operation: action.operation,
+        });
+        await reply(sock, groupId, message, '請輸入日期，格式：YYYY-MM-DD 或 YYYYMMDD');
+      }
     } else {
       await reply(sock, groupId, message, '請輸入 1 使用原日期，或 2 輸入其他日期。');
     }
@@ -315,6 +355,26 @@ async function handlePendingAction(sock, message, text, action) {
     }
     pendingActions.remove(groupId, user);
     await runDailyAction(sock, message, action.operation, date);
+    return;
+  }
+
+  if (action.kind === 'enter-date-range-end') {
+    const endDate = parseDate(text);
+    if (!endDate) {
+      await reply(
+        sock,
+        groupId,
+        message,
+        '日期格式無效，請輸入有效日期：YYYY-MM-DD 或 YYYYMMDD',
+      );
+      return;
+    }
+    if (endDate < action.startDate) {
+      await reply(sock, groupId, message, '結束日期不能早於起始日期，請重新輸入。');
+      return;
+    }
+    pendingActions.remove(groupId, user);
+    await runDailyAction(sock, message, 'view', action.startDate, endDate);
     return;
   }
 
@@ -436,10 +496,11 @@ async function handleText(sock, message, text) {
       return;
     }
 
-    const dateText = match[1];
-    if (dateText) {
-      const date = parseDate(dateText);
+    const inputText = match[1];
+    if (inputText) {
+      const date = parseDate(inputText);
       if (date) {
+        const dateText = formatDate(date);
         pendingActions.set(groupId, user, {
           kind: 'daily-menu',
           date,

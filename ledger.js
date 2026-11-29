@@ -7,8 +7,8 @@ export const HELP_TEXT = [
   '記錄支出或放入後：回覆 1 確定記錄，或 2 重新輸入修改',
   '統計：查看本月放入、支出、結餘及各用戶支出',
   '統計 YYYY-MM：查看指定月份，例如「統計 2026-11」',
-  '統計 YYYY-MM-DD：開啟該日選單：1 查看、2 修改、3 增加、4 退出',
-  '日選單操作後：1 使用輸入的日期，2 改輸入其他日期',
+  '統計 YYYY-MM-DD 或 YYYYMMDD：開啟日期選單：1 查看、2 修改、3 增加、4 退出',
+  '操作後選 1 使用原日期，或選 2 輸入日期；查看時會顯示兩日期間（含首尾）的明細。',
   '修改只列出自己的紀錄；增加可選支出或放入。',
   '刪除：確認後刪除自己在本群組最後一筆紀錄（1 確定，2 取消）',
   '確認需在 5 分鐘內完成；逾時或 Bot 重啟後請重新輸入指令。',
@@ -67,7 +67,10 @@ export function normalizeNote(note) {
 }
 
 export function parseDate(dateText) {
-  const match = dateText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const normalizedText = /^\d{8}$/.test(dateText)
+    ? `${dateText.slice(0, 4)}-${dateText.slice(4, 6)}-${dateText.slice(6, 8)}`
+    : dateText;
+  const match = normalizedText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) {
     return null;
   }
@@ -91,12 +94,23 @@ export function parseDate(dateText) {
   return date;
 }
 
+export function formatDate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export function getDayPeriod(date) {
   const start = new Date(date);
   start.setHours(0, 0, 0, 0);
   const end = new Date(start);
   end.setDate(end.getDate() + 1);
   return { start, end };
+}
+
+export function getDateRangePeriod(startDate, endDate) {
+  return {
+    start: getDayPeriod(startDate).start,
+    end: getDayPeriod(endDate).end,
+  };
 }
 
 export function timestampOnDate(date, time = new Date()) {
@@ -169,4 +183,34 @@ export function formatStatsMessage(label, { totals = [], spenders = [] }) {
     '各用戶支出：',
     spenderLines,
   ].join('\n');
+}
+
+export function formatDetailedStatsMessage(label, stats, transactions) {
+  const summary = formatStatsMessage(label, stats);
+  if (transactions.length === 0) {
+    return `${summary}\n\n交易明細：\n無紀錄`;
+  }
+
+  const dailyLines = [];
+  let currentDay;
+  for (const transaction of transactions) {
+    const date = transaction.createdAt;
+    const day = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    if (day !== currentDay) {
+      dailyLines.push(day);
+      currentDay = day;
+    }
+
+    const command = transaction.type === 'expense' ? '用' : '入';
+    const note = transaction.note ? ` ${transaction.note}` : '';
+    const userName =
+      typeof transaction.userName === 'string' && transaction.userName.trim()
+        ? transaction.userName.replace(/\s+/g, ' ').trim()
+        : String(transaction.user);
+    dailyLines.push(
+      `${command} ${formatAmount(transaction.amount)}${note} 用戶是${userName}`,
+    );
+  }
+
+  return `${summary}\n\n交易明細：\n${dailyLines.join('\n')}`;
 }
