@@ -5,6 +5,7 @@ import pino from 'pino';
 import { useMongoAuthState } from './mongoAuth.js';
 import {
   createStatsPipeline,
+  createPendingActionStore,
   formatStatsMessage,
   HELP_TEXT,
   normalizeNote,
@@ -35,6 +36,7 @@ const database = client.db('ledger');
 const txCollection = database.collection('tx');
 const authCollection = database.collection('auth');
 await txCollection.createIndex({ groupId: 1, createdAt: -1 });
+const pendingActions = createPendingActionStore();
 
 function reply(sock, jid, message, text) {
   return sock.sendMessage(jid, { text }, { quoted: message });
@@ -79,6 +81,55 @@ async function handleText(sock, message, text) {
     return;
   }
 
+  const pendingAction = pendingActions.get(groupId, user);
+  if (pendingAction) {
+    if (text === '1') {
+      pendingActions.remove(groupId, user);
+
+      if (pendingAction.kind === 'record') {
+        await txCollection.insertOne({
+          ...pendingAction.transaction,
+          createdAt: new Date(),
+        });
+        await reply(sock, groupId, message, '已記錄 ✅');
+      } else {
+        const result = await txCollection.deleteOne({
+          _id: pendingAction.transactionId,
+          groupId,
+          user,
+        });
+        await reply(
+          sock,
+          groupId,
+          message,
+          result.deletedCount === 1 ? '已刪除 ✅' : '這筆紀錄已不存在，未刪除',
+        );
+      }
+      return;
+    }
+
+    if (text === '2') {
+      pendingActions.remove(groupId, user);
+      await reply(
+        sock,
+        groupId,
+        message,
+        pendingAction.kind === 'record'
+          ? '已取消待確認紀錄。請重新輸入修改後的完整指令；例如：用 100 早餐。'
+          : '已取消刪除，紀錄保留。',
+      );
+      return;
+    }
+
+    await reply(sock, groupId, message, '請回覆 1 確定，或 2 修改／取消。');
+    return;
+  }
+
+  if (text === '1' || text === '2') {
+    await reply(sock, groupId, message, '目前沒有待確認的動作，請重新輸入指令。');
+    return;
+  }
+
   if (/^(用|入)(?:\s|$)/.test(text)) {
     const match = text.match(/^(用|入)\s+(\S+)\s+(.+)$/);
     if (!match || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(match[2])) {
@@ -98,14 +149,19 @@ async function handleText(sock, message, text) {
       type: match[1] === '用' ? 'expense' : 'income',
       amount,
       note: normalizeNote(match[3]),
-      createdAt: new Date(),
     };
     if (typeof message.pushName === 'string' && message.pushName.trim()) {
       transaction.userName = message.pushName.trim();
     }
 
-    await txCollection.insertOne(transaction);
-    await reply(sock, groupId, message, '已記錄 ✅');
+    pendingActions.set(groupId, user, { kind: 'record', transaction });
+    const typeLabel = transaction.type === 'expense' ? '支出' : '收入';
+    await reply(
+      sock,
+      groupId,
+      message,
+      `請確認記錄${typeLabel}：\n金額：${transaction.amount}\n備註：${transaction.note}\n回覆 1 確定記錄，或 2 修改（請重新輸入完整指令）。`,
+    );
     return;
   }
 
@@ -135,15 +191,25 @@ async function handleText(sock, message, text) {
   }
 
   if (text.trim() === '刪除') {
-    const deleted = await txCollection.findOneAndDelete(
+    const lastTransaction = await txCollection.findOne(
       { groupId, user },
       { sort: { createdAt: -1, _id: -1 } },
     );
+    if (!lastTransaction) {
+      await reply(sock, groupId, message, '找不到可刪除的紀錄');
+      return;
+    }
+
+    pendingActions.set(groupId, user, {
+      kind: 'delete',
+      transactionId: lastTransaction._id,
+    });
+    const typeLabel = lastTransaction.type === 'expense' ? '支出' : '收入';
     await reply(
       sock,
       groupId,
       message,
-      deleted ? '已刪除 ✅' : '找不到可刪除的紀錄',
+      `請確認刪除你最後一筆紀錄：\n${typeLabel} ${lastTransaction.amount} ${lastTransaction.note}\n回覆 1 確定刪除，或 2 取消。`,
     );
   }
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createStatsPipeline,
+  createPendingActionStore,
   formatStatsMessage,
   HELP_TEXT,
   normalizeNote,
@@ -43,7 +44,15 @@ test('stats message includes totals and each spender name', () => {
 });
 
 test('help message lists all supported commands', () => {
-  for (const command of ['.help', '用 <金額> <備註>', '入 <金額> <備註>', '統計', '刪除']) {
+  for (const command of [
+    '.help',
+    '用 <金額> <備註>',
+    '入 <金額> <備註>',
+    '統計',
+    '刪除',
+    '回覆 1 確定記錄',
+    '2 重新輸入修改',
+  ]) {
     assert.ok(HELP_TEXT.includes(command));
   }
 });
@@ -63,4 +72,25 @@ test('meal note aliases normalize to full meal names while other notes stay unch
 
   assert.equal(normalizeNote(' 早餐 '), '早餐');
   assert.equal(normalizeNote('早餐咖啡'), '早餐咖啡');
+});
+
+test('pending confirmations are isolated by group and user and can be removed', () => {
+  const store = createPendingActionStore(1000);
+  const action = { kind: 'record', transaction: { amount: 100 } };
+
+  store.set('group-a', 'user-a', action);
+  assert.equal(store.get('group-a', 'user-a'), action);
+  assert.equal(store.get('group-a', 'user-b'), undefined);
+  assert.equal(store.get('group-b', 'user-a'), undefined);
+  assert.equal(store.remove('group-a', 'user-a'), true);
+  assert.equal(store.get('group-a', 'user-a'), undefined);
+  assert.equal(store.remove('group-a', 'user-a'), false);
+});
+
+test('pending confirmations expire', async () => {
+  const store = createPendingActionStore(10);
+  store.set('group', 'user', { kind: 'delete', transactionId: 'tx-id' });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(store.get('group', 'user'), undefined);
 });
