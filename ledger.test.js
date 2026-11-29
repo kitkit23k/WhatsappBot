@@ -7,6 +7,7 @@ import {
   formatDate,
   formatStatsMessage,
   getDateRangePeriod,
+  getWhatsAppHealth,
   HELP_TEXT,
   normalizeNote,
   parseDate,
@@ -114,6 +115,17 @@ test('pending confirmations are isolated by group and user and can be removed', 
   assert.equal(store.remove('group-a', 'user-a'), true);
   assert.equal(store.get('group-a', 'user-a'), undefined);
   assert.equal(store.remove('group-a', 'user-a'), false);
+});
+
+test('health endpoint result reports WhatsApp connection state', () => {
+  assert.deepEqual(getWhatsAppHealth(true), {
+    statusCode: 200,
+    body: { status: 'connected' },
+  });
+  assert.deepEqual(getWhatsAppHealth(false), {
+    statusCode: 503,
+    body: { status: 'disconnected' },
+  });
 });
 
 test('pending confirmations expire', async () => {

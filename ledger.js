@@ -46,6 +46,12 @@ export function createPendingActionStore(timeoutMs = 5 * 60 * 1000) {
   };
 }
 
+export function getWhatsAppHealth(connected) {
+  return connected
+    ? { statusCode: 200, body: { status: 'connected' } }
+    : { statusCode: 503, body: { status: 'disconnected' } };
+}
+
 const MEAL_NOTE_ALIASES = new Map([
   ['早', '早餐'],
   ['早餐', '早餐'],

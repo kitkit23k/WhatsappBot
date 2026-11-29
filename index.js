@@ -10,6 +10,7 @@ import {
   formatDetailedStatsMessage,
   formatStatsMessage,
   getDateRangePeriod,
+  getWhatsAppHealth,
   HELP_TEXT,
   parseDate,
   parseTransactionText,
@@ -24,7 +25,18 @@ if (!mongoUri) {
 }
 
 const port = Number(process.env.PORT ?? 3000);
-const httpServer = createServer((_request, response) => {
+let whatsappConnected = false;
+const httpServer = createServer((request, response) => {
+  if (request.url?.split('?')[0] === '/health') {
+    const health = getWhatsAppHealth(whatsappConnected);
+    response.writeHead(health.statusCode, {
+      'cache-control': 'no-store',
+      'content-type': 'application/json; charset=utf-8',
+    });
+    response.end(JSON.stringify(health.body));
+    return;
+  }
+
   response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
   response.end('ok');
 });
@@ -525,6 +537,7 @@ async function handleText(sock, message, text) {
 }
 
 async function startSocket() {
+  whatsappConnected = false;
   const { state, saveCreds } = await useMongoAuthState(authCollection);
   const sock = makeWASocket({
     auth: state,
@@ -562,8 +575,8 @@ async function startSocket() {
         ) {
           continue;
         }
-
         await handleText(sock, message, text.trim());
+        console.log('[WhatsApp] group text handled');
       } catch (error) {
         logger.error({ err: error }, 'Failed to process incoming message');
       }
@@ -572,6 +585,7 @@ async function startSocket() {
 
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (connection === 'open') {
+      whatsappConnected = true;
       console.log('WhatsApp connected');
     }
 
@@ -593,6 +607,7 @@ async function startSocket() {
     }
 
     closeHandled = true;
+    whatsappConnected = false;
     sock.ev.removeAllListeners();
     const statusCode = lastDisconnect?.error?.output?.statusCode;
     logger.warn(
