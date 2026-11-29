@@ -4,8 +4,11 @@ import {
   createStatsPipeline,
   createPendingActionStore,
   formatStatsMessage,
+  getDayPeriod,
   HELP_TEXT,
   normalizeNote,
+  parseDate,
+  timestampOnDate,
 } from './ledger.js';
 
 test('stats pipeline matches the requested group and date range and groups expenses by user', () => {
@@ -36,7 +39,7 @@ test('stats message includes totals and each spender name', () => {
     ],
   });
 
-  assert.match(message, /收入：500/);
+  assert.match(message, /放入：500/);
   assert.match(message, /支出：125/);
   assert.match(message, /結餘：375/);
   assert.match(message, /Alice：100/);
@@ -49,6 +52,7 @@ test('help message lists all supported commands', () => {
     '用 <金額> <備註>',
     '入 <金額> <備註>',
     '統計',
+    '統計 YYYY-MM-DD',
     '刪除',
     '回覆 1 確定記錄',
     '2 重新輸入修改',
@@ -93,4 +97,35 @@ test('pending confirmations expire', async () => {
 
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(store.get('group', 'user'), undefined);
+});
+
+test('date parsing accepts valid calendar dates and rejects invalid ones', () => {
+  assert.equal(parseDate('2026-02-29'), null);
+  assert.equal(parseDate('2024-02-29')?.getDate(), 29);
+  assert.equal(parseDate('2026-13-01'), null);
+  assert.equal(parseDate('2026-1-01'), null);
+});
+
+test('day period covers exactly the selected local calendar day', () => {
+  const date = parseDate('2026-11-29');
+  const { start, end } = getDayPeriod(date);
+
+  assert.equal(start.getFullYear(), 2026);
+  assert.equal(start.getMonth(), 10);
+  assert.equal(start.getDate(), 29);
+  assert.equal(start.getHours(), 0);
+  assert.equal(end.getDate(), 30);
+  assert.equal(end.getHours(), 0);
+});
+
+test('timestamp for a selected date keeps the supplied local time', () => {
+  const date = parseDate('2026-11-29');
+  const time = new Date(2026, 10, 30, 12, 34, 56, 789);
+  const timestamp = timestampOnDate(date, time);
+
+  assert.equal(timestamp.getFullYear(), 2026);
+  assert.equal(timestamp.getMonth(), 10);
+  assert.equal(timestamp.getDate(), 29);
+  assert.equal(timestamp.getHours(), 12);
+  assert.equal(timestamp.getMinutes(), 34);
 });

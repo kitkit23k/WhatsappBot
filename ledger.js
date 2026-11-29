@@ -3,10 +3,13 @@ export const HELP_TEXT = [
   '.help：查看指令說明',
   '用 <金額> <備註>：記錄支出，例如「用 100 早」',
   '餐別可用早/早餐、午/午餐、晚/夜/晚餐，會統一記錄為完整名稱',
-  '入 <金額> <備註>：記錄收入，例如「入 100 退款」',
-  '記錄支出或收入後：回覆 1 確定記錄，或 2 重新輸入修改',
-  '統計：查看本月收入、支出、結餘及各用戶支出',
+  '入 <金額> <備註>：記錄放入，例如「入 100 退款」',
+  '記錄支出或放入後：回覆 1 確定記錄，或 2 重新輸入修改',
+  '統計：查看本月放入、支出、結餘及各用戶支出',
   '統計 YYYY-MM：查看指定月份，例如「統計 2026-11」',
+  '統計 YYYY-MM-DD：開啟該日選單：1 查看、2 修改、3 增加、4 退出',
+  '日選單操作後：1 使用輸入的日期，2 改輸入其他日期',
+  '修改只列出自己的紀錄；增加可選支出或放入。',
   '刪除：確認後刪除自己在本群組最後一筆紀錄（1 確定，2 取消）',
   '確認需在 5 分鐘內完成；逾時或 Bot 重啟後請重新輸入指令。',
   '金額必須大於 0。',
@@ -63,6 +66,51 @@ export function normalizeNote(note) {
   return MEAL_NOTE_ALIASES.get(trimmedNote) ?? trimmedNote;
 }
 
+export function parseDate(dateText) {
+  const match = dateText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return null;
+  }
+
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
+export function getDayPeriod(date) {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+export function timestampOnDate(date, time = new Date()) {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    time.getHours(),
+    time.getMinutes(),
+    time.getSeconds(),
+    time.getMilliseconds(),
+  );
+}
+
 export function createStatsPipeline(groupId, period) {
   return [
     {
@@ -115,7 +163,7 @@ export function formatStatsMessage(label, { totals = [], spenders = [] }) {
 
   return [
     `${label} 統計`,
-    `收入：${formatAmount(income)}`,
+    `放入：${formatAmount(income)}`,
     `支出：${formatAmount(expense)}`,
     `結餘：${formatAmount(income - expense)}`,
     '各用戶支出：',

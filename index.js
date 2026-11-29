@@ -7,8 +7,11 @@ import {
   createStatsPipeline,
   createPendingActionStore,
   formatStatsMessage,
+  getDayPeriod,
   HELP_TEXT,
   normalizeNote,
+  parseDate,
+  timestampOnDate,
 } from './ledger.js';
 
 const logger = pino({ level: 'warn' });
@@ -72,6 +75,324 @@ function extractText(content) {
   return message?.conversation ?? message?.extendedTextMessage?.text;
 }
 
+function parseTransactionCommand(text, groupId, user, pushName) {
+  const match = text.match(/^(用|入)\s+(\S+)\s+(.+)$/);
+  if (!match || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(match[2])) {
+    return null;
+  }
+
+  const amount = Number(match[2]);
+  const note = normalizeNote(match[3]);
+  if (!Number.isFinite(amount) || amount <= 0 || !note) {
+    return null;
+  }
+
+  const transaction = {
+    groupId,
+    user,
+    type: match[1] === '用' ? 'expense' : 'income',
+    amount,
+    note,
+  };
+  if (typeof pushName === 'string' && pushName.trim()) {
+    transaction.userName = pushName.trim();
+  }
+  return transaction;
+}
+
+function transactionTypeLabel(type) {
+  return type === 'expense' ? '支出' : '放入';
+}
+
+async function askRecordConfirmation(
+  sock,
+  message,
+  transaction,
+  editTransactionId,
+  targetDate,
+) {
+  const groupId = message.key.remoteJid;
+  const user = message.key.participant;
+  const isEdit = editTransactionId !== undefined;
+  pendingActions.set(groupId, user, {
+    kind: isEdit ? 'confirm-edit' : 'confirm-record',
+    transaction,
+    transactionId: editTransactionId,
+    targetDate,
+  });
+  const actionText = isEdit ? '修改為' : '記錄';
+
+  await reply(
+    sock,
+    groupId,
+    message,
+    `請確認${actionText}${transactionTypeLabel(transaction.type)}：\n金額：${transaction.amount}\n備註：${transaction.note}\n回覆 1 確定，或 2 修改。`,
+  );
+}
+
+async function runDailyAction(sock, message, action, date) {
+  const groupId = message.key.remoteJid;
+  const user = message.key.participant;
+  const period = getDayPeriod(date);
+  const label = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+  if (action === 'view') {
+    const [stats] = await txCollection
+      .aggregate(createStatsPipeline(groupId, period))
+      .toArray();
+    await reply(sock, groupId, message, formatStatsMessage(label, stats ?? {}));
+    return;
+  }
+
+  if (action === 'edit') {
+    const transactions = await txCollection
+      .find({ groupId, user, createdAt: { $gte: period.start, $lt: period.end } })
+      .sort({ createdAt: -1, _id: -1 })
+      .toArray();
+    if (transactions.length === 0) {
+      await reply(sock, groupId, message, `${label} 沒有你可修改的紀錄。`);
+      return;
+    }
+
+    pendingActions.set(groupId, user, { kind: 'choose-edit', transactions });
+    const choices = transactions.map(
+      (transaction, index) =>
+        `${index + 1}. ${transactionTypeLabel(transaction.type)} ${transaction.amount} ${transaction.note}`,
+    );
+    await reply(
+      sock,
+      groupId,
+      message,
+      `${label} 你的紀錄：\n${choices.join('\n')}\n請輸入要修改的紀錄編號。`,
+    );
+    return;
+  }
+
+  pendingActions.set(groupId, user, { kind: 'choose-add-type', date });
+  await reply(
+    sock,
+    groupId,
+    message,
+    `要在 ${label} 增加哪種紀錄？\n1 支出\n2 放入`,
+  );
+}
+
+async function handlePendingAction(sock, message, text, action) {
+  const groupId = message.key.remoteJid;
+  const user = message.key.participant;
+
+  if (action.kind === 'confirm-record' || action.kind === 'confirm-edit') {
+    if (text === '1') {
+      pendingActions.remove(groupId, user);
+      if (action.kind === 'confirm-edit') {
+        const updates = {
+          type: action.transaction.type,
+          amount: action.transaction.amount,
+          note: action.transaction.note,
+          updatedAt: new Date(),
+        };
+        if (action.transaction.userName) {
+          updates.userName = action.transaction.userName;
+        }
+        const result = await txCollection.updateOne(
+          { _id: action.transactionId, groupId, user },
+          { $set: updates },
+        );
+        await reply(
+          sock,
+          groupId,
+          message,
+          result.modifiedCount === 1 ? '已修改 ✅' : '紀錄已不存在或內容未變更',
+        );
+      } else {
+        await txCollection.insertOne({
+          ...action.transaction,
+          createdAt: action.targetDate ? timestampOnDate(action.targetDate) : new Date(),
+        });
+        await reply(sock, groupId, message, '已記錄 ✅');
+      }
+      return;
+    }
+
+    if (text === '2') {
+      if (action.kind === 'confirm-edit') {
+        pendingActions.set(groupId, user, {
+          kind: 'enter-edit-command',
+          transactionId: action.transactionId,
+        });
+        await reply(
+          sock,
+          groupId,
+          message,
+          '請輸入修改後的完整指令，例如：用 120 早餐 或 入 500 薪水。',
+        );
+      } else {
+        pendingActions.remove(groupId, user);
+        await reply(
+          sock,
+          groupId,
+          message,
+          '已取消待確認紀錄。請重新輸入修改後的完整指令。',
+        );
+      }
+      return;
+    }
+
+    await reply(sock, groupId, message, '請回覆 1 確定，或 2 修改。');
+    return;
+  }
+
+  if (action.kind === 'confirm-delete') {
+    if (text === '1') {
+      pendingActions.remove(groupId, user);
+      const result = await txCollection.deleteOne({
+        _id: action.transactionId,
+        groupId,
+        user,
+      });
+      await reply(
+        sock,
+        groupId,
+        message,
+        result.deletedCount === 1 ? '已刪除 ✅' : '這筆紀錄已不存在，未刪除',
+      );
+    } else if (text === '2') {
+      pendingActions.remove(groupId, user);
+      await reply(sock, groupId, message, '已取消刪除，紀錄保留。');
+    } else {
+      await reply(sock, groupId, message, '請回覆 1 確定刪除，或 2 取消。');
+    }
+    return;
+  }
+
+  if (action.kind === 'daily-menu') {
+    if (text === '4') {
+      pendingActions.remove(groupId, user);
+      await reply(sock, groupId, message, '已退出日期統計選單。');
+      return;
+    }
+    const operation = { '1': 'view', '2': 'edit', '3': 'add' }[text];
+    if (!operation) {
+      await reply(sock, groupId, message, '請輸入 1 查看、2 修改、3 增加或 4 退出。');
+      return;
+    }
+
+    pendingActions.set(groupId, user, {
+      kind: 'daily-date-scope',
+      operation,
+      initialDate: action.date,
+    });
+    await reply(
+      sock,
+      groupId,
+      message,
+      `日期選擇：\n1 使用 ${action.dateText} 這一天\n2 輸入其他日期`,
+    );
+    return;
+  }
+
+  if (action.kind === 'daily-date-scope') {
+    if (text === '1') {
+      pendingActions.remove(groupId, user);
+      await runDailyAction(sock, message, action.operation, action.initialDate);
+    } else if (text === '2') {
+      pendingActions.set(groupId, user, {
+        kind: 'enter-daily-date',
+        operation: action.operation,
+      });
+      await reply(sock, groupId, message, '請輸入日期，格式：YYYY-MM-DD');
+    } else {
+      await reply(sock, groupId, message, '請輸入 1 使用原日期，或 2 輸入其他日期。');
+    }
+    return;
+  }
+
+  if (action.kind === 'enter-daily-date') {
+    const date = parseDate(text);
+    if (!date) {
+      await reply(sock, groupId, message, '日期格式無效，請輸入有效日期：YYYY-MM-DD');
+      return;
+    }
+    pendingActions.remove(groupId, user);
+    await runDailyAction(sock, message, action.operation, date);
+    return;
+  }
+
+  if (action.kind === 'choose-add-type') {
+    const expectedType = { '1': 'expense', '2': 'income' }[text];
+    if (!expectedType) {
+      await reply(sock, groupId, message, '請輸入 1 記錄支出，或 2 記錄放入。');
+      return;
+    }
+    pendingActions.set(groupId, user, {
+      kind: 'enter-add-command',
+      expectedType,
+      date: action.date,
+    });
+    await reply(
+      sock,
+      groupId,
+      message,
+      expectedType === 'expense'
+        ? '請輸入支出指令，例如：用 100 早餐'
+        : '請輸入放入指令，例如：入 500 薪水',
+    );
+    return;
+  }
+
+  if (action.kind === 'choose-edit') {
+    const index = Number(text);
+    if (!Number.isInteger(index) || index < 1 || index > action.transactions.length) {
+      await reply(
+        sock,
+        groupId,
+        message,
+        `請輸入 1 到 ${action.transactions.length} 之間的紀錄編號。`,
+      );
+      return;
+    }
+    const selected = action.transactions[index - 1];
+    pendingActions.set(groupId, user, {
+      kind: 'enter-edit-command',
+      transactionId: selected._id,
+    });
+    await reply(
+      sock,
+      groupId,
+      message,
+      `已選擇：${transactionTypeLabel(selected.type)} ${selected.amount} ${selected.note}\n請輸入修改後的完整指令，例如：用 120 早餐 或 入 500 薪水。`,
+    );
+    return;
+  }
+
+  if (action.kind === 'enter-add-command' || action.kind === 'enter-edit-command') {
+    const transaction = parseTransactionCommand(text, groupId, user, message.pushName);
+    if (!transaction) {
+      await reply(sock, groupId, message, '格式錯誤，請輸入：用 100 早餐 或 入 500 薪水');
+      return;
+    }
+    if (action.kind === 'enter-add-command' && transaction.type !== action.expectedType) {
+      await reply(
+        sock,
+        groupId,
+        message,
+        action.expectedType === 'expense'
+          ? '你選擇了支出，請用「用 金額 備註」格式重新輸入。'
+          : '你選擇了放入，請用「入 金額 備註」格式重新輸入。',
+      );
+      return;
+    }
+    await askRecordConfirmation(
+      sock,
+      message,
+      transaction,
+      action.kind === 'enter-edit-command' ? action.transactionId : undefined,
+      action.kind === 'enter-add-command' ? action.date : undefined,
+    );
+    return;
+  }
+}
+
 async function handleText(sock, message, text) {
   const groupId = message.key.remoteJid;
   const user = message.key.participant;
@@ -83,99 +404,65 @@ async function handleText(sock, message, text) {
 
   const pendingAction = pendingActions.get(groupId, user);
   if (pendingAction) {
-    if (text === '1') {
-      pendingActions.remove(groupId, user);
-
-      if (pendingAction.kind === 'record') {
-        await txCollection.insertOne({
-          ...pendingAction.transaction,
-          createdAt: new Date(),
-        });
-        await reply(sock, groupId, message, '已記錄 ✅');
-      } else {
-        const result = await txCollection.deleteOne({
-          _id: pendingAction.transactionId,
-          groupId,
-          user,
-        });
-        await reply(
-          sock,
-          groupId,
-          message,
-          result.deletedCount === 1 ? '已刪除 ✅' : '這筆紀錄已不存在，未刪除',
-        );
-      }
-      return;
-    }
-
-    if (text === '2') {
-      pendingActions.remove(groupId, user);
-      await reply(
-        sock,
-        groupId,
-        message,
-        pendingAction.kind === 'record'
-          ? '已取消待確認紀錄。請重新輸入修改後的完整指令；例如：用 100 早餐。'
-          : '已取消刪除，紀錄保留。',
-      );
-      return;
-    }
-
-    await reply(sock, groupId, message, '請回覆 1 確定，或 2 修改／取消。');
+    await handlePendingAction(sock, message, text, pendingAction);
     return;
   }
 
-  if (text === '1' || text === '2') {
+  if (/^[1-4]$/.test(text)) {
     await reply(sock, groupId, message, '目前沒有待確認的動作，請重新輸入指令。');
     return;
   }
 
   if (/^(用|入)(?:\s|$)/.test(text)) {
-    const match = text.match(/^(用|入)\s+(\S+)\s+(.+)$/);
-    if (!match || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(match[2])) {
+    const transaction = parseTransactionCommand(text, groupId, user, message.pushName);
+    if (!transaction) {
       await reply(sock, groupId, message, '格式：用 50 午餐');
       return;
     }
 
-    const amount = Number(match[2]);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      await reply(sock, groupId, message, '格式：用 50 午餐');
-      return;
-    }
-
-    const transaction = {
-      groupId,
-      user,
-      type: match[1] === '用' ? 'expense' : 'income',
-      amount,
-      note: normalizeNote(match[3]),
-    };
-    if (typeof message.pushName === 'string' && message.pushName.trim()) {
-      transaction.userName = message.pushName.trim();
-    }
-
-    pendingActions.set(groupId, user, { kind: 'record', transaction });
-    const typeLabel = transaction.type === 'expense' ? '支出' : '收入';
-    await reply(
-      sock,
-      groupId,
-      message,
-      `請確認記錄${typeLabel}：\n金額：${transaction.amount}\n備註：${transaction.note}\n回覆 1 確定記錄，或 2 修改（請重新輸入完整指令）。`,
-    );
+    await askRecordConfirmation(sock, message, transaction);
     return;
   }
 
   if (/^統計(?:\s|$)/.test(text)) {
     const match = text.match(/^統計(?:\s+(\S+))?\s*$/);
     if (!match) {
-      await reply(sock, groupId, message, '格式：統計 或 統計 YYYY-MM');
+      await reply(
+        sock,
+        groupId,
+        message,
+        '格式：統計、統計 YYYY-MM 或 統計 YYYY-MM-DD',
+      );
       return;
     }
 
-    const monthText = match[1];
-    const period = monthText ? parseMonth(monthText) : currentMonth();
+    const dateText = match[1];
+    if (dateText) {
+      const date = parseDate(dateText);
+      if (date) {
+        pendingActions.set(groupId, user, {
+          kind: 'daily-menu',
+          date,
+          dateText,
+        });
+        await reply(
+          sock,
+          groupId,
+          message,
+          `日期 ${dateText}：\n1 查看\n2 修改\n3 增加\n4 退出`,
+        );
+        return;
+      }
+    }
+
+    const period = dateText ? parseMonth(dateText) : currentMonth();
     if (!period) {
-      await reply(sock, groupId, message, '格式：統計 YYYY-MM');
+      await reply(
+        sock,
+        groupId,
+        message,
+        '格式：統計、統計 YYYY-MM 或統計 YYYY-MM-DD（日期需有效）',
+      );
       return;
     }
 
@@ -183,7 +470,7 @@ async function handleText(sock, message, text) {
       .aggregate(createStatsPipeline(groupId, period))
       .toArray();
     const label =
-      monthText ??
+      dateText ??
       `${period.start.getFullYear()}-${String(period.start.getMonth() + 1).padStart(2, '0')}`;
 
     await reply(sock, groupId, message, formatStatsMessage(label, stats ?? {}));
@@ -201,10 +488,10 @@ async function handleText(sock, message, text) {
     }
 
     pendingActions.set(groupId, user, {
-      kind: 'delete',
+      kind: 'confirm-delete',
       transactionId: lastTransaction._id,
     });
-    const typeLabel = lastTransaction.type === 'expense' ? '支出' : '收入';
+    const typeLabel = transactionTypeLabel(lastTransaction.type);
     await reply(
       sock,
       groupId,
