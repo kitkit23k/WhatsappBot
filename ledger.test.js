@@ -10,6 +10,7 @@ import {
   getDateRangePeriod,
   getReconnectDelay,
   getWhatsAppHealth,
+  formatPeriodLabel,
   HELP_TEXT,
   normalizeNote,
   parseDate,
@@ -57,15 +58,23 @@ test('help message lists all supported commands', () => {
     '1. 用 <金額> <備註>',
     '餐別可用早/早餐、午/午餐、晚/夜/晚餐。',
     '2. 入 <金額> [備註]',
-    '3. 統計：查看本月',
+    '3. 統計：查看上次結算至今',
     '4. 日期統計：直接輸入 YYYY-MM-DD 或 YYYYMMDD',
     '5. 刪除：確認後',
+    '6. 結算：輸出本期統計',
     '確認需在 5 分鐘內完成',
     '金額必須大於 0。',
   ]) {
     assert.ok(HELP_TEXT.includes(command));
   }
   assert.equal(HELP_TEXT.includes('統計 YYYY-MM-DD'), false);
+});
+
+test('period labels show both full date boundaries', () => {
+  assert.equal(
+    formatPeriodLabel(new Date(2026, 11, 1), new Date(2026, 11, 15)),
+    '2026-12-01 至 2026-12-15',
+  );
 });
 
 test('meal note aliases normalize to full meal names while other notes stay unchanged', () => {

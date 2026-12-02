@@ -2,10 +2,11 @@ export const HELP_TEXT = [
   '1. 用 <金額> <備註>：記錄支出，例如「用 100 早」',
   '餐別可用早/早餐、午/午餐、晚/夜/晚餐。',
   '2. 入 <金額> [備註]：記錄放入，例如「入3000」或「入 100 退款」',
-  '3. 統計：查看本月放入、支出、結餘及各用戶支出',
+  '3. 統計：查看上次結算至今的放入、支出、結餘及各用戶支出',
   '4. 日期統計：直接輸入 YYYY-MM-DD 或 YYYYMMDD',
   '日期選單：1 查看、2 修改、3 增加、4 退出；查看可輸入另一日期查區間。',
   '5. 刪除：確認後刪除自己在本群組最後一筆紀錄',
+  '6. 結算：輸出本期統計，開始新一期並放入 3000',
   '確認需在 5 分鐘內完成；逾時或 Bot 重啟後請重新輸入指令。',
   '金額必須大於 0。',
 ].join('\n');
@@ -127,6 +128,10 @@ export function parseDate(dateText) {
 
 export function formatDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export function formatPeriodLabel(start, end) {
+  return `${formatDate(start)} 至 ${formatDate(end)}`;
 }
 
 export function getDayPeriod(date) {

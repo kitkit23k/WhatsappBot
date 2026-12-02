@@ -11,6 +11,7 @@ import {
   createPendingActionStore,
   formatDate,
   formatDetailedStatsMessage,
+  formatPeriodLabel,
   formatStatsMessage,
   getDateRangePeriod,
   getReconnectDelay,
@@ -91,6 +92,7 @@ await client.connect();
 const database = client.db('ledger');
 const txCollection = database.collection('tx');
 const authCollection = database.collection('auth');
+const settlementStateCollection = database.collection('settlementState');
 await txCollection.createIndex({ groupId: 1, createdAt: -1 });
 const pendingActions = createPendingActionStore();
 
@@ -98,12 +100,35 @@ function reply(sock, jid, message, text) {
   return sock.sendMessage(jid, { text }, { quoted: message });
 }
 
-function currentMonth() {
-  const now = new Date();
-  return {
-    start: new Date(now.getFullYear(), now.getMonth(), 1),
-    end: new Date(now.getFullYear(), now.getMonth() + 1, 1),
-  };
+function currentMonthStart(now = new Date()) {
+  return new Date(now.getFullYear(), now.getMonth(), 1);
+}
+
+const initialPeriodId = '__initial_period_start__';
+await settlementStateCollection.updateOne(
+  { _id: initialPeriodId },
+  { $setOnInsert: { periodStart: currentMonthStart() } },
+  { upsert: true },
+);
+const initialPeriodState = await settlementStateCollection.findOne({
+  _id: initialPeriodId,
+});
+if (!initialPeriodState?.periodStart) {
+  throw new Error('Missing initial settlement period start');
+}
+const initialPeriodStart = initialPeriodState.periodStart;
+
+async function getSettlementPeriodStart(groupId) {
+  await settlementStateCollection.updateOne(
+    { _id: groupId },
+    { $setOnInsert: { periodStart: initialPeriodStart } },
+    { upsert: true },
+  );
+  const state = await settlementStateCollection.findOne({ _id: groupId });
+  if (!state?.periodStart) {
+    throw new Error(`Missing settlement period state for group ${groupId}`);
+  }
+  return state.periodStart;
 }
 
 function extractText(content) {
@@ -423,7 +448,7 @@ async function handlePendingAction(sock, message, text, action) {
       message,
       expectedType === 'expense'
         ? '請輸入支出指令，例如：用 100 早餐'
-        : '請輸入放入指令，例如：入 500 薪水',
+        : '請輸入放入指令，例如：入 500（備註可省略）',
     );
     return;
   }
@@ -481,6 +506,69 @@ async function handlePendingAction(sock, message, text, action) {
   }
 }
 
+async function settleCurrentPeriod(sock, message) {
+  const groupId = message.key.remoteJid;
+  const session = client.startSession();
+  let report;
+
+  try {
+    await session.withTransaction(
+      async () => {
+        const settledAt = new Date();
+        const state = await settlementStateCollection.findOne(
+          { _id: groupId },
+          { session },
+        );
+        const periodStart = state?.periodStart ?? initialPeriodStart;
+        const period = { start: periodStart, end: settledAt };
+        const [stats] = await txCollection
+          .aggregate(createStatsPipeline(groupId, period), { session })
+          .toArray();
+
+        await txCollection.insertOne(
+          {
+            groupId,
+            user: 'system',
+            userName: '結算系統',
+            type: 'income',
+            amount: 3000,
+            note: '結算補入',
+            createdAt: settledAt,
+          },
+          { session },
+        );
+        await settlementStateCollection.updateOne(
+          { _id: groupId },
+          { $set: { periodStart: settledAt } },
+          { upsert: true, session },
+        );
+
+        report = `${formatStatsMessage(formatPeriodLabel(periodStart, settledAt), stats ?? {})}\n\n已開始新一期，系統已放入 3,000 元（計入新一期）。`;
+      },
+      {
+        readConcern: { level: 'snapshot' },
+        writeConcern: { w: 'majority' },
+      },
+    );
+  } catch (error) {
+    logger.error({ err: error, groupId }, 'Failed to settle ledger period');
+    await reply(
+      sock,
+      groupId,
+      message,
+      '結算遇到資料庫錯誤，請先查看 Bot Logs 和「統計」，確認狀態前不要立即重複輸入。',
+    );
+    return;
+  } finally {
+    await session.endSession();
+  }
+
+  if (!report) {
+    throw new Error(`Settlement completed without a report for group ${groupId}`);
+  }
+  await reply(sock, groupId, message, report);
+}
+
 async function handleText(sock, message, text) {
   const groupId = message.key.remoteJid;
   const user = message.key.participant;
@@ -525,7 +613,7 @@ async function handleText(sock, message, text) {
   if (/^(用|入)/.test(text)) {
     const transaction = parseTransactionCommand(text, groupId, user, message.pushName);
     if (!transaction) {
-      await reply(sock, groupId, message, '格式：用 50 午餐');
+      await reply(sock, groupId, message, '格式：用 50 午餐 或 入 3000（備註可省略）');
       return;
     }
 
@@ -533,14 +621,27 @@ async function handleText(sock, message, text) {
     return;
   }
 
+  if (text === '結算' || text === '(結算)') {
+    await settleCurrentPeriod(sock, message);
+    return;
+  }
+
   if (text === '統計') {
-    const period = currentMonth();
+    const now = new Date();
+    const period = {
+      start: await getSettlementPeriodStart(groupId),
+      end: now,
+    };
     const [stats] = await txCollection
       .aggregate(createStatsPipeline(groupId, period))
       .toArray();
-    const label = `${period.start.getFullYear()}-${String(period.start.getMonth() + 1).padStart(2, '0')}`;
 
-    await reply(sock, groupId, message, formatStatsMessage(label, stats ?? {}));
+    await reply(
+      sock,
+      groupId,
+      message,
+      formatStatsMessage(formatPeriodLabel(period.start, now), stats ?? {}),
+    );
     return;
   }
 
@@ -549,7 +650,7 @@ async function handleText(sock, message, text) {
       sock,
       groupId,
       message,
-      '本月請輸入「統計」；指定日期請直接輸入 YYYY-MM-DD 或 YYYYMMDD。',
+      '請輸入「統計」查看本期；指定日期請直接輸入 YYYY-MM-DD 或 YYYYMMDD。',
     );
     return;
   }
