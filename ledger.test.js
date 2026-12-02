@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { getPairingQrSvg } from './pairingQr.js';
 import {
   createStatsPipeline,
   createPendingActionStore,
@@ -135,6 +136,19 @@ test('WhatsApp reconnect delay increases and is capped at five minutes', () => {
     [3000, 6000, 12000, 24000, 48000, 96000, 192000, 300000],
   );
   assert.equal(getReconnectDelay(8), 300000);
+});
+
+test('pairing QR requires its current token and expires', () => {
+  const qr = {
+    token: 'private-token',
+    svg: '<svg />',
+    expiresAt: 2000,
+  };
+
+  assert.equal(getPairingQrSvg(qr, 'private-token', 1999), '<svg />');
+  assert.equal(getPairingQrSvg(qr, 'wrong-token', 1999), null);
+  assert.equal(getPairingQrSvg(qr, 'private-token', 2000), null);
+  assert.equal(getPairingQrSvg(null, 'private-token', 1999), null);
 });
 
 test('pending confirmations expire', async () => {

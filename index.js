@@ -1,8 +1,11 @@
 import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import makeWASocket, { DisconnectReason } from '@whiskeysockets/baileys';
 import { MongoClient } from 'mongodb';
 import pino from 'pino';
+import QRCode from 'qrcode';
 import { useMongoAuthState } from './mongoAuth.js';
+import { getPairingQrSvg } from './pairingQr.js';
 import {
   createStatsPipeline,
   createPendingActionStore,
@@ -20,16 +23,49 @@ import {
 
 const logger = pino({ level: 'warn' });
 const mongoUri = process.env.MONGO_URI;
+const pairingMode = process.env.WA_PAIRING_MODE ?? 'code';
+const pairingQrTtlMs = 2 * 60 * 1000;
 
 if (!mongoUri) {
   throw new Error('Missing required environment variable: MONGO_URI');
+}
+
+if (!['code', 'qr'].includes(pairingMode)) {
+  throw new Error('WA_PAIRING_MODE must be either "code" or "qr"');
 }
 
 const port = Number(process.env.PORT ?? 3000);
 let whatsappConnected = false;
 let reconnectAttempts = 0;
 let stableConnectionTimer;
+let activePairingQr;
+let pairingQrGeneration = 0;
 const httpServer = createServer((request, response) => {
+  const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+  if (requestUrl.pathname === '/pairing-qr') {
+    const svg = getPairingQrSvg(
+      activePairingQr,
+      requestUrl.searchParams.get('token'),
+    );
+    if (!svg) {
+      response.writeHead(404, {
+        'cache-control': 'no-store',
+        'content-type': 'text/plain; charset=utf-8',
+      });
+      response.end('QR unavailable or expired');
+      return;
+    }
+
+    response.writeHead(200, {
+      'cache-control': 'no-store, max-age=0',
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+    });
+    response.end(svg);
+    return;
+  }
+
   if (request.url?.split('?')[0] === '/health') {
     const health = getWhatsAppHealth(whatsappConnected);
     response.writeHead(health.statusCode, {
@@ -539,6 +575,33 @@ async function handleText(sock, message, text) {
   }
 }
 
+async function publishPairingQr(qr) {
+  const generation = ++pairingQrGeneration;
+  const token = randomBytes(32).toString('hex');
+  const svg = await QRCode.toString(qr, { type: 'svg', margin: 4 });
+
+  if (generation !== pairingQrGeneration) {
+    return;
+  }
+
+  activePairingQr = {
+    token,
+    svg,
+    expiresAt: Date.now() + pairingQrTtlMs,
+  };
+  const baseUrl = process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${port}`;
+  const pairingUrl = new URL('/pairing-qr', baseUrl);
+  pairingUrl.searchParams.set('token', token);
+  console.log(`[WhatsApp] Temporary QR page (expires in 2 minutes): ${pairingUrl}`);
+
+  const expiryTimer = setTimeout(() => {
+    if (activePairingQr?.token === token) {
+      activePairingQr = undefined;
+    }
+  }, pairingQrTtlMs);
+  expiryTimer.unref?.();
+}
+
 async function startSocket() {
   whatsappConnected = false;
   const { state, saveCreds } = await useMongoAuthState(authCollection);
@@ -589,6 +652,8 @@ async function startSocket() {
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (connection === 'open') {
       whatsappConnected = true;
+      activePairingQr = undefined;
+      pairingQrGeneration += 1;
       clearTimeout(stableConnectionTimer);
       stableConnectionTimer = setTimeout(() => {
         reconnectAttempts = 0;
@@ -597,16 +662,22 @@ async function startSocket() {
       console.log('WhatsApp connected');
     }
 
-    if (qr && !state.creds.registered && !pairingRequested) {
-      pairingRequested = true;
-      const phone = process.env.WA_PHONE;
-      if (!phone) {
-        logger.error('Missing WA_PHONE; set it without a leading plus sign to pair this account');
-      } else {
-        void sock
-          .requestPairingCode(phone)
-          .then((code) => console.log(`WhatsApp pairing code: ${code}`))
-          .catch((error) => logger.error({ err: error }, 'Failed to request pairing code'));
+    if (qr && !state.creds.registered) {
+      if (pairingMode === 'qr') {
+        void publishPairingQr(qr).catch((error) => {
+          logger.error({ err: error }, 'Failed to publish WhatsApp pairing QR');
+        });
+      } else if (!pairingRequested) {
+        pairingRequested = true;
+        const phone = process.env.WA_PHONE;
+        if (!phone) {
+          logger.error('Missing WA_PHONE; set it without a leading plus sign to pair this account');
+        } else {
+          void sock
+            .requestPairingCode(phone)
+            .then((code) => console.log(`WhatsApp pairing code: ${code}`))
+            .catch((error) => logger.error({ err: error }, 'Failed to request pairing code'));
+        }
       }
     }
 
@@ -616,6 +687,8 @@ async function startSocket() {
 
     closeHandled = true;
     whatsappConnected = false;
+    activePairingQr = undefined;
+    pairingQrGeneration += 1;
     clearTimeout(stableConnectionTimer);
     sock.ev.removeAllListeners();
     const statusCode = lastDisconnect?.error?.output?.statusCode;

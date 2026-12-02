@@ -33,12 +33,15 @@ npm start
 2. 設定 **Build Command**：`npm install`；**Start Command**：`npm start`。使用 Node.js 20.19 或更新版本。
 3. 在 Render 的 Environment 設定：
    - `MONGO_URI`：Atlas connection string，連線資料庫名稱使用 `ledger`。
-   - `WA_PHONE`：含國碼的 WhatsApp 號碼，不加 `+`。
+   - `WA_PHONE`：含國碼的 WhatsApp 號碼，不加 `+`；僅 `WA_PAIRING_MODE=code` 時需要。
+   - `WA_PAIRING_MODE`：選填，預設 `code`；需要 QR 配對時設為 `qr`。
    - `PORT`：由 Render 自動提供，不需手動指定。
 4. 部署後到 Render logs 取得配對碼，依本機啟動步驟完成配對。session 會保存在 MongoDB `ledger.auth`，交易保存在 `ledger.tx`。
 
 程式會在 Render 的 `PORT` 啟動 HTTP endpoint：`/` 回應 `ok`；`/health` 在 WhatsApp 已連線時回應 HTTP 200 和 `{"status":"connected"}`，未連線時回應 HTTP 503 和 `{"status":"disconnected"}`。UptimeRobot 應監測 `/health`，才能在 WhatsApp session 斷線時發出警報。非登出型斷線會以逐步增加的間隔重連，最長等待 5 分鐘；穩定連線 30 秒後重試間隔重設。每 10 分鐘監測可降低 Free Web Service 閒置休眠機會；外部保活不保證能覆蓋 Render 的平台重啟或 UptimeRobot 自身故障。
 
 ## MongoDB Atlas
+
+如需改用 QR 配對，於 Render Environment 設定 `WA_PAIRING_MODE=qr` 並重新部署；在 Logs 開啟最新的限時 QR 連結，手機 WhatsApp「已連結裝置」掃描頁面上的 QR。QR 連結是登入憑證，兩分鐘後失效，請勿分享連結或 QR 圖片。
 
 使用 M0 cluster，資料庫名稱為 `ledger`，程式會建立 `tx` 的 `{ groupId: 1, createdAt: -1 }` 索引。Atlas Network Access 可設定 `0.0.0.0/0` 以供 Render 動態出口 IP 連線，但務必使用高強度、獨立的資料庫密碼，並限制資料庫使用者權限。切勿將 URI、配對碼或 auth session 提交到 GitHub。
