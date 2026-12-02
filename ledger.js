@@ -52,6 +52,10 @@ export function getWhatsAppHealth(connected) {
     : { statusCode: 503, body: { status: 'disconnected' } };
 }
 
+export function getReconnectDelay(attempt) {
+  return Math.min(3000 * 2 ** attempt, 5 * 60 * 1000);
+}
+
 const MEAL_NOTE_ALIASES = new Map([
   ['早', '早餐'],
   ['早餐', '早餐'],

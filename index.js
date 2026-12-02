@@ -10,6 +10,7 @@ import {
   formatDetailedStatsMessage,
   formatStatsMessage,
   getDateRangePeriod,
+  getReconnectDelay,
   getWhatsAppHealth,
   HELP_TEXT,
   parseDate,
@@ -26,6 +27,8 @@ if (!mongoUri) {
 
 const port = Number(process.env.PORT ?? 3000);
 let whatsappConnected = false;
+let reconnectAttempts = 0;
+let stableConnectionTimer;
 const httpServer = createServer((request, response) => {
   if (request.url?.split('?')[0] === '/health') {
     const health = getWhatsAppHealth(whatsappConnected);
@@ -586,6 +589,11 @@ async function startSocket() {
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (connection === 'open') {
       whatsappConnected = true;
+      clearTimeout(stableConnectionTimer);
+      stableConnectionTimer = setTimeout(() => {
+        reconnectAttempts = 0;
+      }, 30_000);
+      stableConnectionTimer.unref?.();
       console.log('WhatsApp connected');
     }
 
@@ -608,6 +616,7 @@ async function startSocket() {
 
     closeHandled = true;
     whatsappConnected = false;
+    clearTimeout(stableConnectionTimer);
     sock.ev.removeAllListeners();
     const statusCode = lastDisconnect?.error?.output?.statusCode;
     logger.warn(
@@ -629,12 +638,18 @@ async function startSocket() {
       return;
     }
 
+    const retryDelay = getReconnectDelay(reconnectAttempts);
+    reconnectAttempts += 1;
+    logger.warn(
+      { retryDelay, reconnectAttempts },
+      'Scheduling WhatsApp reconnect',
+    );
     setTimeout(() => {
       void startSocket().catch((error) => {
         logger.error({ err: error }, 'Failed to reconnect WhatsApp');
         process.exit(1);
       });
-    }, 3000);
+    }, retryDelay);
   });
 }
 

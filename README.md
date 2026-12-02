@@ -37,7 +37,7 @@ npm start
    - `PORT`：由 Render 自動提供，不需手動指定。
 4. 部署後到 Render logs 取得配對碼，依本機啟動步驟完成配對。session 會保存在 MongoDB `ledger.auth`，交易保存在 `ledger.tx`。
 
-程式會在 Render 的 `PORT` 啟動 HTTP endpoint：`/` 回應 `ok`；`/health` 在 WhatsApp 已連線時回應 HTTP 200 和 `{"status":"connected"}`，未連線時回應 HTTP 503 和 `{"status":"disconnected"}`。UptimeRobot 應監測 `/health`，才能在 WhatsApp session 斷線時發出警報。每 10 分鐘監測可降低 Free Web Service 閒置休眠機會；外部保活不保證能覆蓋 Render 的平台重啟或 UptimeRobot 自身故障。
+程式會在 Render 的 `PORT` 啟動 HTTP endpoint：`/` 回應 `ok`；`/health` 在 WhatsApp 已連線時回應 HTTP 200 和 `{"status":"connected"}`，未連線時回應 HTTP 503 和 `{"status":"disconnected"}`。UptimeRobot 應監測 `/health`，才能在 WhatsApp session 斷線時發出警報。非登出型斷線會以逐步增加的間隔重連，最長等待 5 分鐘；穩定連線 30 秒後重試間隔重設。每 10 分鐘監測可降低 Free Web Service 閒置休眠機會；外部保活不保證能覆蓋 Render 的平台重啟或 UptimeRobot 自身故障。
 
 ## MongoDB Atlas
 

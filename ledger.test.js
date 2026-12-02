@@ -7,6 +7,7 @@ import {
   formatDate,
   formatStatsMessage,
   getDateRangePeriod,
+  getReconnectDelay,
   getWhatsAppHealth,
   HELP_TEXT,
   normalizeNote,
@@ -126,6 +127,14 @@ test('health endpoint result reports WhatsApp connection state', () => {
     statusCode: 503,
     body: { status: 'disconnected' },
   });
+});
+
+test('WhatsApp reconnect delay increases and is capped at five minutes', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6, 7].map(getReconnectDelay),
+    [3000, 6000, 12000, 24000, 48000, 96000, 192000, 300000],
+  );
+  assert.equal(getReconnectDelay(8), 300000);
 });
 
 test('pending confirmations expire', async () => {
