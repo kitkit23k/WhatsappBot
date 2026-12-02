@@ -1,7 +1,7 @@
 export const HELP_TEXT = [
   '1. 用 <金額> <備註>：記錄支出，例如「用 100 早」',
   '餐別可用早/早餐、午/午餐、晚/夜/晚餐。',
-  '2. 入 <金額> <備註>：記錄放入，例如「入 100 退款」',
+  '2. 入 <金額> [備註]：記錄放入，例如「入3000」或「入 100 退款」',
   '3. 統計：查看本月放入、支出、結餘及各用戶支出',
   '4. 日期統計：直接輸入 YYYY-MM-DD 或 YYYYMMDD',
   '日期選單：1 查看、2 修改、3 增加、4 退出；查看可輸入另一日期查區間。',
@@ -85,12 +85,13 @@ export function parseTransactionText(text) {
 
   const amount = Number(amountMatch[0]);
   const note = normalizeNote(remainder.slice(amountMatch[0].length));
-  if (!Number.isFinite(amount) || amount <= 0 || !note) {
+  const type = commandMatch[1] === '用' ? 'expense' : 'income';
+  if (!Number.isFinite(amount) || amount <= 0 || (type === 'expense' && !note)) {
     return null;
   }
 
   return {
-    type: commandMatch[1] === '用' ? 'expense' : 'income',
+    type,
     amount,
     note,
   };

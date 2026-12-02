@@ -152,12 +152,13 @@ async function askRecordConfirmation(
     targetDate,
   });
   const actionText = isEdit ? '修改為' : '記錄';
+  const noteLine = transaction.note ? `\n備註：${transaction.note}` : '';
 
   await reply(
     sock,
     groupId,
     message,
-    `請確認${actionText}${transactionTypeLabel(transaction.type)}：\n金額：${transaction.amount}\n備註：${transaction.note}\n回覆 1 確定，或 2 修改。`,
+    `請確認${actionText}${transactionTypeLabel(transaction.type)}：\n金額：${transaction.amount}${noteLine}\n回覆 1 確定，或 2 修改。`,
   );
 }
 
@@ -211,8 +212,10 @@ async function runDailyAction(sock, message, action, date, endDate = date) {
 
     pendingActions.set(groupId, user, { kind: 'choose-edit', transactions });
     const choices = transactions.map(
-      (transaction, index) =>
-        `${index + 1}. ${transactionTypeLabel(transaction.type)} ${transaction.amount} ${transaction.note}`,
+      (transaction, index) => {
+        const note = transaction.note ? ` ${transaction.note}` : '';
+        return `${index + 1}. ${transactionTypeLabel(transaction.type)} ${transaction.amount}${note}`;
+      },
     );
     await reply(
       sock,
@@ -463,7 +466,7 @@ async function handlePendingAction(sock, message, text, action) {
         message,
         action.expectedType === 'expense'
           ? '你選擇了支出，請用「用 金額 備註」格式重新輸入。'
-          : '你選擇了放入，請用「入 金額 備註」格式重新輸入。',
+          : '你選擇了放入，請用「入 金額」格式重新輸入；備註可省略。',
       );
       return;
     }

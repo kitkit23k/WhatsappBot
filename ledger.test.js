@@ -56,7 +56,7 @@ test('help message lists all supported commands', () => {
   for (const command of [
     '1. 用 <金額> <備註>',
     '餐別可用早/早餐、午/午餐、晚/夜/晚餐。',
-    '2. 入 <金額> <備註>',
+    '2. 入 <金額> [備註]',
     '3. 統計：查看本月',
     '4. 日期統計：直接輸入 YYYY-MM-DD 或 YYYYMMDD',
     '5. 刪除：確認後',
@@ -100,6 +100,16 @@ test('transaction commands accept compact and spaced formats', () => {
     type: 'income',
     amount: 200,
     note: '薪水',
+  });
+  assert.deepEqual(parseTransactionText('入3000'), {
+    type: 'income',
+    amount: 3000,
+    note: '',
+  });
+  assert.deepEqual(parseTransactionText('入 3000'), {
+    type: 'income',
+    amount: 3000,
+    note: '',
   });
   assert.equal(parseTransactionText('用100'), null);
   assert.equal(parseTransactionText('用0早'), null);
